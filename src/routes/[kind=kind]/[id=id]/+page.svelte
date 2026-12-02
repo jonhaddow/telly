@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { stay } from '#lib/forms.ts';
+	import { stayShowing } from '#lib/forms.ts';
 	import Poster from '#lib/components/Poster.svelte';
 	import ShowEpisodes from '#lib/components/ShowEpisodes.svelte';
 	import WhereToWatch from '#lib/components/WhereToWatch.svelte';
@@ -19,14 +19,24 @@
 		].filter(Boolean)
 	);
 
+	// What a tap has just changed, shown before the server answers.
+	type Listing = { seen: boolean; listed: boolean };
+	let pending = $state<Listing>();
+	const show = (v: Listing | undefined) => (pending = v);
+	const now = $derived(pending ?? { seen: data.seen, listed: data.listed });
+
 	// A seen film goes back to the watchlist (seen by mistake); otherwise add or remove.
 	const main = $derived(
 		data.seen
-			? { action: t.kind === 'movie' ? '?/seen' : '?/remove', label: '✓ Seen' }
+			? {
+					action: t.kind === 'movie' ? '?/seen' : '?/remove',
+					next: { seen: false, listed: t.kind === 'movie' }
+				}
 			: data.listed
-				? { action: '?/remove', label: '✓ Watchlist' }
-				: { action: '?/add', label: '+ Watchlist' }
+				? { action: '?/remove', next: { seen: false, listed: false } }
+				: { action: '?/add', next: { seen: false, listed: true } }
 	);
+	const label = $derived(now.seen ? '✓ Seen' : now.listed ? '✓ Watchlist' : '+ Watchlist');
 </script>
 
 <svelte:head>
@@ -57,14 +67,30 @@
 		</div>
 	</header>
 
-	<div class="actions">
-		<form method="POST" action={main.action} use:enhance={stay}>
+	<div class="actions" aria-busy={pending !== undefined}>
+		<form
+			method="POST"
+			action={main.action}
+			use:enhance={stayShowing(
+				() => pending,
+				show,
+				() => main.next
+			)}
+		>
 			<input type="hidden" name="kind" value={t.kind} />
 			<input type="hidden" name="id" value={t.id} />
-			<button class="listed" class:on={data.listed}>{main.label}</button>
+			<button class="listed" class:on={now.listed || now.seen}>{label}</button>
 		</form>
-		{#if !data.seen && (t.kind === 'movie' || t.latest)}
-			<form method="POST" action="?/seen" use:enhance={stay}>
+		{#if !now.seen && (t.kind === 'movie' || t.latest)}
+			<form
+				method="POST"
+				action="?/seen"
+				use:enhance={stayShowing(
+					() => pending,
+					show,
+					() => ({ seen: true, listed: true })
+				)}
+			>
 				<input type="hidden" name="kind" value={t.kind} />
 				<input type="hidden" name="id" value={t.id} />
 				<input type="hidden" name="seen" value="1" />

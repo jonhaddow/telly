@@ -76,3 +76,23 @@ test('mark a whole show seen', async ({ page }) => {
 	await expect(page.getByRole('button', { name: '+ Watchlist' })).toBeVisible();
 	await expect(page.getByText(/Up next/)).toHaveCount(0);
 });
+
+test('a tick shows on the tap, and goes back if the server says no', async ({ page }) => {
+	await open(page, '/tv/2001/season/1');
+	let answer = () => {};
+	await page.route(
+		(url) => url.search === '?/watched',
+		async (route) => {
+			await new Promise<void>((r) => (answer = r));
+			await route.fulfill({
+				contentType: 'application/json',
+				body: JSON.stringify({ type: 'failure', status: 400, data: '[{"error":1},"Try again"]' })
+			});
+		}
+	);
+	await page.getByRole('button', { name: 'Mark S1 E1 watched' }).click();
+	// Before the server answers.
+	await expect(page.getByRole('button', { name: 'S1 E1 watched; mark not watched' })).toBeVisible();
+	answer();
+	await expect(page.getByRole('button', { name: 'Mark S1 E1 watched' })).toBeVisible();
+});
