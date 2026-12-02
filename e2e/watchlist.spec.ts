@@ -71,9 +71,10 @@ test('mark a film seen, find it on Seen, and put it back', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Seen' })).toBeVisible();
 	await page.getByRole('link', { name: /The Long Light/ }).click();
 
-	// Seen by mistake: back to the watchlist.
+	// Seen by mistake: back to the watchlist. (A tap before the reload is in does nothing.)
 	await page.getByRole('button', { name: '✓ Seen' }).click();
 	await expect(page.getByRole('button', { name: '✓ Watchlist' })).toBeVisible();
+	await expect(page.locator('.actions')).toHaveAttribute('aria-busy', 'false');
 	await page.getByRole('button', { name: '✓ Watchlist' }).click();
 	await expect(page.getByRole('button', { name: '+ Watchlist' })).toBeVisible();
 });

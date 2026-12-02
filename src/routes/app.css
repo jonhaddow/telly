@@ -337,6 +337,24 @@
 	}
 }
 
+/* Grey shapes where something is still loading (Skeleton). */
+.bone {
+	display: block;
+	border-radius: 8px;
+	background: var(--line);
+	animation: 1.2s ease-in-out infinite alternate pulse;
+}
+@keyframes pulse {
+	to {
+		opacity: 0.5;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.bone {
+		animation: none;
+	}
+}
+
 /* Moving between pages (+layout.svelte): the old page fades out and the new one
    fades in, rising a little. */
 ::view-transition-old(root) {

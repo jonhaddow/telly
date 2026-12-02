@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { stay } from '#lib/forms.ts';
+	import { stayShowing } from '#lib/forms.ts';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Poster from '#lib/components/Poster.svelte';
@@ -8,6 +9,8 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	// Added or removed on the tap, before the server answers.
+	const adding = new SvelteMap<string, boolean>();
 
 	// The box keeps what's typed (spaces and all); results follow it.
 	let text = $state(page.url.searchParams.get('q') ?? '');
@@ -64,6 +67,8 @@
 	{#if data.results.length}
 		<ul class="list results">
 			{#each data.results as t (`${t.kind}-${t.id}`)}
+				{@const key = `${t.kind}-${t.id}`}
+				{@const listed = adding.get(key) ?? t.listed}
 				<li>
 					<a href={titlePath(t)}>
 						<Poster path={t.poster} name={t.name} width="w92" />
@@ -74,17 +79,25 @@
 							</span>
 						</span>
 					</a>
-					<form method="POST" action={t.listed ? '?/remove' : '?/add'} use:enhance={stay}>
+					<form
+						method="POST"
+						action={t.listed ? '?/remove' : '?/add'}
+						use:enhance={stayShowing(
+							() => adding.get(key),
+							(v) => (v === undefined ? adding.delete(key) : adding.set(key, v)),
+							() => !t.listed
+						)}
+					>
 						<input type="hidden" name="kind" value={t.kind} />
 						<input type="hidden" name="id" value={t.id} />
 						<button
 							class="add"
-							class:on={t.listed}
-							aria-label={t.listed
+							class:on={listed}
+							aria-label={listed
 								? `Remove ${t.name} from the watchlist`
 								: `Add ${t.name} to the watchlist`}
 						>
-							{t.listed ? '✓' : '+'}
+							{listed ? '✓' : '+'}
 						</button>
 					</form>
 				</li>

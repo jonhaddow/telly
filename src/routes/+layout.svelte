@@ -7,7 +7,8 @@
 		onNavigate,
 		snapshot
 	} from '$app/navigation';
-	import { page, updated } from '$app/state';
+	import { navigating, page, updated } from '$app/state';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 	// Served with the app (not Google Fonts): no extra connections before text shows.
 	import '@fontsource-variable/instrument-sans';
 	import sans from '@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url';
@@ -21,19 +22,38 @@
 	// going somewhere new (or tapping a tab again) starts at the top. It also takes
 	// the focus SvelteKit gives the body, so the keys (Space, arrows) scroll it.
 	let scroller = $state<HTMLElement>();
+	let leftAt: number | undefined;
+	beforeNavigate(() => (leftAt ??= scroller?.scrollTop));
 	snapshot({
 		id: 'scroll',
-		capture: () => scroller?.scrollTop ?? 0,
+		// Where it was when the navigation began: a skeleton may have replaced the page since.
+		capture: () => leftAt ?? scroller?.scrollTop ?? 0,
 		restore: (top: number) => scroller?.scrollTo(0, top)
 	});
 	afterNavigate(({ type, from, to }) => {
+		leftAt = undefined;
 		if (type === 'link' || (type === 'goto' && from?.url.pathname !== to?.url.pathname)) {
 			scroller?.scrollTo(0, 0);
 		}
 		if (document.activeElement === document.body) scroller?.focus({ preventScroll: true });
 	});
 
-	const path = $derived(page.url.pathname);
+	// A tapped link or Back to another page: if its data takes over 100ms, its skeleton
+	// shows meanwhile.
+	let loading = $state(false);
+	$effect(() => {
+		const { to, type } = navigating;
+		if (!to || (type !== 'link' && type !== 'popstate')) return;
+		if (to.url.pathname === page.url.pathname) return;
+		const timer = setTimeout(() => (loading = true), 100);
+		return () => {
+			clearTimeout(timer);
+			loading = false;
+		};
+	});
+
+	// The tab being opened lights up on the tap, not when its page has loaded.
+	const path = $derived((navigating.to?.url ?? page.url).pathname);
 	const tabs = $derived([
 		{ href: '/', label: 'Watchlist', icon: 'watchlist', active: path === '/' },
 		{ href: '/search', label: 'Search', icon: 'search', active: path === '/search' },
@@ -79,7 +99,11 @@
 <svelte:document onvisibilitychange={onVisible} />
 
 <div class="scroll" tabindex="-1" bind:this={scroller}>
-	{@render children()}
+	{#if loading}
+		<Skeleton />
+	{:else}
+		{@render children()}
+	{/if}
 </div>
 
 {#if data.user}
