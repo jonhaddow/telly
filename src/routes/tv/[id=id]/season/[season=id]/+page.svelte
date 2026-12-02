@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import EpisodeCheck from '#lib/components/EpisodeCheck.svelte';
 	import { formatDate } from '#lib/dates.ts';
-	import { stay } from '#lib/forms.ts';
+	import { stayShowing } from '#lib/forms.ts';
 	import { formatRuntime } from '#lib/titles.ts';
 	import type { PageProps } from './$types';
 
@@ -10,6 +10,9 @@
 
 	const aired = $derived(data.episodes.filter((e) => e.airDate && e.airDate <= data.today));
 	const allWatched = $derived(aired.length > 0 && aired.every((e) => e.watched));
+	// The season chip, on the tap.
+	let pending = $state<boolean>();
+	const seasonOn = $derived(pending ?? allWatched);
 	const count = $derived(data.episodes.filter((e) => e.watched).length);
 </script>
 
@@ -25,12 +28,20 @@
 	</header>
 
 	{#if aired.length}
-		<form method="POST" action="?/watched" use:enhance={stay}>
+		<form
+			method="POST"
+			action="?/watched"
+			use:enhance={stayShowing(
+				() => pending,
+				(v) => (pending = v),
+				() => !allWatched
+			)}
+		>
 			<input type="hidden" name="show" value={data.show.id} />
 			<input type="hidden" name="season" value={data.season.number} />
 			<input type="hidden" name="watched" value={allWatched ? '0' : '1'} />
-			<button class="chip" class:on={allWatched}>
-				{allWatched ? '✓ Season watched' : 'Mark season watched'}
+			<button class="chip" class:on={seasonOn}>
+				{seasonOn ? '✓ Season watched' : 'Mark season watched'}
 			</button>
 		</form>
 	{/if}
