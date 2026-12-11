@@ -29,7 +29,13 @@
 						<span class="muted">{MEDIA_LABELS[l.kind]} · {l.shared ? 'Shared' : 'Private'}</span>
 					</a>
 					{#if data.lists.length > 1}
-						<form method="POST" action="?/deleteList" use:enhance>
+						<form
+							method="POST"
+							action="?/deleteList"
+							use:enhance={({ cancel }) => {
+								if (!confirm(`Delete “${l.name}” and all its items?`)) cancel();
+							}}
+						>
 							<input type="hidden" name="listId" value={l.id} />
 							<button class="del" aria-label="Delete {l.name}">Delete</button>
 						</form>

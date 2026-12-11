@@ -160,7 +160,7 @@ export function hardcover(token: string, fetcher: typeof fetch = fetch): BookApi
 		});
 		if (!res.ok) throw new Error(`Hardcover ${res.status}`);
 		const body = (await res.json()) as { data?: T; errors?: { message: string }[] };
-		if (body.errors?.length && !body.data) {
+		if (body.errors?.length) {
 			throw new Error(body.errors[0].message);
 		}
 		return body.data as T;
@@ -177,7 +177,10 @@ export function hardcover(token: string, fetcher: typeof fetch = fetch): BookApi
 			const hits = data?.search?.results?.hits ?? [];
 			return hits
 				.map((h) => h.document)
-				.filter((d): d is RawSearchDoc => !!d && Number.isInteger(Number(d.id)))
+				.filter((d): d is RawSearchDoc => {
+					const id = Number(d?.id);
+					return !!d && Number.isInteger(id) && id > 0;
+				})
 				.map((d) => ({
 					id: Number(d.id),
 					name: d.title?.trim() || 'Untitled',
@@ -193,7 +196,7 @@ export function hardcover(token: string, fetcher: typeof fetch = fetch): BookApi
 			return data?.books_by_pk ? toBook(data.books_by_pk) : null;
 		},
 		async byIsbn(isbn: string): Promise<Book | null> {
-			const clean = isbn.replace(/[^0-9Xx]/g, '');
+			const clean = isbn.replace(/[^0-9Xx]/g, '').toUpperCase();
 			if (!clean) return null;
 			const data = await gql<{ editions?: { book?: RawHardcoverBook | null }[] }>(ISBN_QUERY, {
 				isbn: clean

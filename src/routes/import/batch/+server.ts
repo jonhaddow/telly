@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
+import type { GoodreadsRow } from '#lib/goodreads.ts';
 import { apis } from '#lib/server/apis.ts';
-import type { GoodreadsRow } from '#lib/server/goodreads.ts';
 import { addBookToList, createList, getList } from '#lib/server/lists.ts';
 import type { RequestHandler } from './$types';
 
@@ -14,12 +14,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	} | null;
 	if (!body || !Array.isArray(body.rows)) error(400, 'Invalid payload');
 
-	let list =
-		body.listId && Number.isInteger(body.listId)
-			? await getList(locals.db, body.listId, userId)
-			: null;
-	if (list && list.kind !== 'book') error(400, 'Target list must be a Books list');
-	if (!list) {
+	let list;
+	if (body.listId != null) {
+		if (!Number.isInteger(body.listId) || body.listId <= 0) error(400, 'Invalid list');
+		list = await getList(locals.db, body.listId, userId);
+		if (!list) error(404, 'List not found');
+		if (list.kind !== 'book') error(400, 'Target list must be a Books list');
+	} else {
 		list = await createList(locals.db, {
 			name: 'My Books',
 			kind: 'book',
@@ -39,11 +40,18 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (!row.title) continue;
 		try {
 			const isbn = row.isbn13 || row.isbn;
-			let found = isbn ? await books.byIsbn(isbn) : null;
+			let found: {
+				id: number;
+				name: string;
+				author: string | null;
+				cover: string | null;
+				genres: string[];
+			} | null = isbn ? await books.byIsbn(isbn) : null;
 			if (!found) {
 				const q = row.author ? `${row.title} ${row.author}` : row.title;
 				const hits = await books.search(q);
-				if (hits[0]) found = await books.book(hits[0].id);
+				// Avoid a third fetch per row; opening the book refreshes genres.
+				if (hits[0]) found = { ...hits[0], genres: [] };
 			}
 			if (!found) {
 				unmatched.push(row.title);

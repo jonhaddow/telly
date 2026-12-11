@@ -20,6 +20,5 @@ export const load: PageServerLoad = async ({ locals }) => {
 };
 
 export const actions: Actions = {
-	deleteList: watchlistActions.deleteList,
-	renameList: watchlistActions.renameList
+	deleteList: watchlistActions.deleteList
 };

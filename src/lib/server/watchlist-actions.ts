@@ -10,7 +10,6 @@ import {
 	deleteList,
 	getList,
 	removeItemFromList,
-	renameList,
 	setBookStatus,
 	setFilmSeen,
 	type BookStatus
@@ -116,15 +115,6 @@ export const watchlistActions = {
 			userId: locals.user!.id
 		});
 		redirect(303, `/?listId=${created.id}`);
-	},
-
-	renameList: async ({ request, locals }: RequestEvent) => {
-		const form = await request.formData();
-		const listId = positive(form.get('listId'));
-		const name = String(form.get('name') ?? '').trim();
-		if (!listId || !name) return fail(400);
-		const updated = await renameList(locals.db, listId, locals.user!.id, name);
-		if (!updated) return fail(404);
 	},
 
 	deleteList: async ({ request, locals }: RequestEvent) => {

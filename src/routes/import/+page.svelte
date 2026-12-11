@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { parseGoodreadsCsv } from '#lib/goodreads.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -12,122 +13,54 @@
 	let errorMsg = $state<string | null>(null);
 	let resultListId = $state<number | null>(null);
 
-	// Lightweight client CSV parser matching server's Goodreads export format so we
-	// can stream 15 books per request and stay inside Cloudflare Workers' limits.
-	function parseCsv(input: string): string[][] {
-		const text = input.replace(/^\uFEFF/, '');
-		const rows: string[][] = [];
-		let row: string[] = [];
-		let field = '';
-		let inQuotes = false;
-		for (let i = 0; i < text.length; i++) {
-			const c = text[i];
-			if (inQuotes) {
-				if (c === '"') {
-					if (text[i + 1] === '"') {
-						field += '"';
-						i++;
-					} else inQuotes = false;
-				} else field += c;
-			} else if (c === '"') inQuotes = true;
-			else if (c === ',') {
-				row.push(field);
-				field = '';
-			} else if (c === '\r' || c === '\n') {
-				if (c === '\r' && text[i + 1] === '\n') i++;
-				row.push(field);
-				field = '';
-				if (row.some((cell) => cell.length > 0)) rows.push(row);
-				row = [];
-			} else field += c;
-		}
-		if (field.length > 0 || row.length > 0) {
-			row.push(field);
-			if (row.some((cell) => cell.length > 0)) rows.push(row);
-		}
-		return rows;
-	}
-
-	const cleanIsbn = (raw?: string) => {
-		const s = (raw ?? '').replace(/^="?|"?$/g, '').replace(/[^0-9Xx]/g, '');
-		return s.length === 10 || s.length === 13 ? s : null;
-	};
-	const cleanDate = (raw?: string) => {
-		const m = (raw ?? '').trim().match(/^(\d{4})[/-](\d{2})[/-](\d{2})$/);
-		return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
-	};
-	const mapShelf = (raw?: string) => {
-		const s = (raw ?? '').trim().toLowerCase();
-		return s === 'currently-reading' ? 'reading' : s === 'read' ? 'read' : 'want';
-	};
-
 	async function onFile(e: Event) {
 		const file = (e.currentTarget as HTMLInputElement).files?.[0];
 		if (!file) return;
 		errorMsg = null;
-		const rows = parseCsv(await file.text());
-		if (rows.length < 2) {
+
+		const parsed = parseGoodreadsCsv(await file.text());
+		if (!parsed.length) {
 			status = 'error';
 			errorMsg = 'That file does not look like a Goodreads export CSV.';
 			return;
 		}
-		const header = rows[0].map((h) => h.trim().toLowerCase());
-		const col = (name: string) => header.indexOf(name);
-		const titleIdx = col('title');
-		if (titleIdx === -1) {
-			status = 'error';
-			errorMsg = 'Missing “Title” column in CSV.';
-			return;
-		}
-		const authorIdx = col('author');
-		const isbnIdx = col('isbn');
-		const isbn13Idx = col('isbn13');
-		const shelfIdx = col('exclusive shelf');
-		const dateReadIdx = col('date read');
-
-		const parsed = rows
-			.slice(1)
-			.map((r) => ({
-				title: r[titleIdx]?.trim() ?? '',
-				author: authorIdx >= 0 ? r[authorIdx]?.trim() || null : null,
-				isbn13: isbn13Idx >= 0 ? cleanIsbn(r[isbn13Idx]) : null,
-				isbn: isbnIdx >= 0 ? cleanIsbn(r[isbnIdx]) : null,
-				shelf: shelfIdx >= 0 ? mapShelf(r[shelfIdx]) : 'want',
-				dateRead: dateReadIdx >= 0 ? cleanDate(r[dateReadIdx]) : null
-			}))
-			.filter((r) => r.title.length > 0);
 
 		status = 'running';
 		progress = { done: 0, total: parsed.length, imported: 0, unmatched: [] };
 		let listId = targetListId;
 
-		for (let i = 0; i < parsed.length; i += 15) {
-			const chunk = parsed.slice(i, i + 15);
-			const res = await fetch('/import/batch', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ listId, rows: chunk })
-			});
-			if (!res.ok) {
-				status = 'error';
-				errorMsg = `Import failed (${res.status}).`;
-				return;
+		try {
+			for (let i = 0; i < parsed.length; i += 15) {
+				const chunk = parsed.slice(i, i + 15);
+				const res = await fetch('/import/batch', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ listId, rows: chunk })
+				});
+				if (!res.ok) {
+					status = 'error';
+					errorMsg = `Import failed (${res.status}).`;
+					return;
+				}
+				const out = (await res.json()) as {
+					listId: number;
+					imported: number;
+					unmatched: string[];
+				};
+				listId = out.listId;
+				resultListId = out.listId;
+				progress = {
+					done: Math.min(i + chunk.length, parsed.length),
+					total: parsed.length,
+					imported: progress.imported + out.imported,
+					unmatched: [...progress.unmatched, ...out.unmatched]
+				};
 			}
-			const out = (await res.json()) as {
-				listId: number;
-				imported: number;
-				unmatched: string[];
-			};
-			listId = out.listId;
-			resultListId = out.listId;
-			progress = {
-				done: Math.min(i + chunk.length, parsed.length),
-				total: parsed.length,
-				imported: progress.imported + out.imported,
-				unmatched: [...progress.unmatched, ...out.unmatched]
-			};
+			status = 'done';
+		} catch {
+			status = 'error';
+			errorMsg = 'Connection lost while importing. Please try again.';
 		}
-		status = 'done';
 	}
 </script>
 
