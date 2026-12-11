@@ -2,10 +2,9 @@ import { expect, test } from '@playwright/test';
 import { open } from './helpers.ts';
 
 test('search, open a film and see its ratings and trailer', async ({ page }) => {
-	await open(page, '/search');
-	await page.getByRole('searchbox', { name: 'Search films and shows' }).fill('light');
+	await open(page, '/search?kind=movie');
+	await page.getByRole('searchbox', { name: 'Search films' }).fill('light');
 	await expect(page).toHaveURL(/q=light/);
-	await expect(page.getByRole('link', { name: /Harbour Lights/ })).toBeVisible();
 
 	await page.getByRole('link', { name: /The Long Light/ }).click();
 	await expect(page.getByRole('heading', { name: 'The Long Light' })).toBeVisible();
@@ -22,7 +21,7 @@ test('search, open a film and see its ratings and trailer', async ({ page }) => 
 	await expect(page).toHaveURL(/q=light/);
 	await expect(page.getByRole('searchbox')).toHaveValue('light');
 	await page.getByRole('link', { name: /The Long Light/ }).click();
-	await page.getByRole('link', { name: 'Back', exact: true }).click();
+	await page.getByRole('link', { name: 'Together · Films', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Watchlist' })).toBeVisible();
 });
 

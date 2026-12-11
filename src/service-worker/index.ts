@@ -57,7 +57,7 @@ self.addEventListener('push', (event) => {
 	const data = (event.data?.json() ?? {}) as Partial<Payload>;
 	event.waitUntil(
 		Promise.all([
-			self.registration.showNotification(data.title ?? 'Telly', {
+			self.registration.showNotification(data.title ?? 'Sofa', {
 				body: data.body ?? '',
 				icon: '/icon-192.png',
 				tag: data.tag,

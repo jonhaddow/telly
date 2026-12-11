@@ -109,7 +109,7 @@
 </script>
 
 <svelte:head>
-	<title>Notifications · Telly</title>
+	<title>Notifications · Sofa</title>
 </svelte:head>
 
 <main class="page">
@@ -136,7 +136,7 @@
 			<p>This browser doesn’t support notifications.</p>
 		{:else if status === 'blocked'}
 			<p>
-				Notifications are blocked for this app. On iPhone: Settings → Notifications → Telly → Allow
+				Notifications are blocked for this app. On iPhone: Settings → Notifications → Sofa → Allow
 				Notifications.
 			</p>
 		{:else if status === 'off'}

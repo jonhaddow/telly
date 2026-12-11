@@ -1,17 +1,23 @@
-// The hourly check (worker/entry.js → /check): checks the listed titles (not
-// seen films) on TMDB once a day, keeps their copies current, and says what's
-// new: an episode of a show we're caught up on, or a title arriving on one of
-// our services. A few titles a run, longest ago first, so each run stays within
-// the free plan's CPU and 50 outbound requests.
-import { asc, eq, and, isNull, lt, or, sql } from 'drizzle-orm';
+// The hourly check (worker/entry.js → /check): checks listed films and TV shows
+// (not seen films, not books) on TMDB once a day, keeps their copies current,
+// and says what's new: an episode of a show we're caught up on, or a title
+// arriving on one of our services. Private list alerts go only to the owner.
+import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { addDays } from '../dates.ts';
-import { watchlist, type WatchlistRow } from './db/schema.ts';
+import {
+	episodeCode,
+	listedCopy,
+	titlePath,
+	watchableOn,
+	type Kind,
+	type Title
+} from '../titles.ts';
 import type { DB } from './db/index.ts';
+import { listItem, mediaList, type ListItemRow } from './db/schema.ts';
 import { updateProgress } from './episodes.ts';
 import type { PushPayload } from './push.ts';
 import type { Tmdb } from './tmdb.ts';
 import { services } from './watchlist.ts';
-import { episodeCode, listedCopy, titlePath, watchableOn, type Title } from '../titles.ts';
 
 /** Titles a run: each is one or two TMDB calls. */
 const PER_RUN = 12;
@@ -24,9 +30,24 @@ const NEWS_DAYS = 3;
 
 const airedKey = (t: Title) => (t.latest ? `${t.latest.season}x${t.latest.number}` : null);
 
-/** What's new about one title since it was last checked. */
+export type TargetedNotice = {
+	/** Null means shared household list (send to everyone); otherwise private list owner. */
+	ownerId: number | null;
+	payload: PushPayload;
+};
+
+/** What's new about one listed title since it was last checked. */
 export function news(
-	row: WatchlistRow,
+	row: Pick<
+		ListItemRow,
+		| 'listId'
+		| 'checkedAt'
+		| 'watchableOn'
+		| 'latestAired'
+		| 'nextSeason'
+		| 'nextEpisode'
+		| 'watchedAt'
+	>,
 	t: Title,
 	ours: { id: number; name: string }[],
 	today: string
@@ -34,7 +55,7 @@ export function news(
 	// The first check only takes note.
 	if (!row.checkedAt) return [];
 	const notices: PushPayload[] = [];
-	const url = titlePath(t);
+	const url = `${titlePath(t)}?list=${row.listId}`;
 
 	const before = new Set(row.watchableOn);
 	const after = new Set(watchableOn(t.providers));
@@ -45,7 +66,7 @@ export function news(
 			body: 'From your watchlist.',
 			url,
 			badge: 0,
-			tag: `on-${t.kind}-${t.id}`
+			tag: `on-${row.listId}-${t.kind}-${t.id}`
 		});
 	}
 
@@ -53,9 +74,6 @@ export function news(
 	const key = airedKey(t);
 	const fresh = latest?.airDate && latest.airDate >= addDays(today, -NEWS_DAYS);
 	if (latest && key !== row.latestAired && fresh) {
-		// Only for a show we're caught up on: ticked some, and nothing left to watch
-		// or next up is after the latest out last check (no news of season 7 mid
-		// season 4, nor of a show not started).
 		const [seenSeason, seenEpisode] = (row.latestAired ?? '0x0').split('x').map(Number);
 		const caughtUp =
 			row.nextSeason == null ||
@@ -67,7 +85,7 @@ export function news(
 				body: `${episodeCode(latest)} · ${latest.name}`,
 				url,
 				badge: 0,
-				tag: `ep-${t.id}`
+				tag: `ep-${row.listId}-${t.id}`
 			});
 		}
 	}
@@ -89,52 +107,65 @@ export function combine(notices: PushPayload[]): PushPayload | null {
 	};
 }
 
-/** Checks the next few titles due; returns the notices to send. */
+/** Checks the next few video titles due; returns targeted notices (shared or private). */
 export async function checkTitles(
 	db: DB,
 	tmdb: Tmdb,
 	today: string,
 	{ limit = PER_RUN } = {}
-): Promise<PushPayload[]> {
+): Promise<TargetedNotice[]> {
 	const now = new Date();
 	const due = new Date(now.getTime() - RECHECK_HOURS * 3600_000).toISOString();
 	const [rows, ours] = await Promise.all([
 		db
-			.select()
-			.from(watchlist)
-			// Not seen films: nothing new to say about them.
+			.select({
+				row: listItem,
+				kind: mediaList.kind,
+				ownerId: mediaList.ownerId
+			})
+			.from(listItem)
+			.innerJoin(mediaList, eq(listItem.listId, mediaList.id))
 			.where(
-				and(isNull(watchlist.seenAt), or(isNull(watchlist.checkedAt), lt(watchlist.checkedAt, due)))
+				and(
+					inArray(mediaList.kind, ['movie', 'tv']),
+					isNull(listItem.seenAt),
+					or(isNull(listItem.checkedAt), lt(listItem.checkedAt, due))
+				)
 			)
-			// Never checked first, then the longest ago.
-			.orderBy(sql`${watchlist.checkedAt} IS NOT NULL`, asc(watchlist.checkedAt))
+			.orderBy(sql`${listItem.checkedAt} IS NOT NULL`, asc(listItem.checkedAt))
 			.limit(limit),
 		services(db)
 	]);
 
 	const results = await Promise.all(
-		rows.map(async (row) => {
-			const t = await tmdb.title(row.kind, row.tmdbId).catch((e: unknown) => {
-				console.error('Check', row.kind, row.tmdbId, e);
+		rows.map(async ({ row, kind, ownerId }) => {
+			const videoKind = kind as Kind;
+			const t = await tmdb.title(videoKind, row.itemId).catch((e: unknown) => {
+				console.error('Check', videoKind, row.itemId, e);
 				return null;
 			});
-			if (t && row.kind === 'tv' && row.watchedAt) {
-				// Not fatal: the next check will try again.
-				await updateProgress(db, tmdb, t).catch((e: unknown) =>
-					console.error('Progress', row.tmdbId, e)
+			if (t && videoKind === 'tv' && row.watchedAt) {
+				await updateProgress(db, row.listId, tmdb, t).catch((e: unknown) =>
+					console.error('Progress', row.itemId, e)
 				);
 			}
+			const copy = t ? listedCopy(t) : null;
 			await db
-				.update(watchlist)
+				.update(listItem)
 				.set({
 					checkedAt: now.toISOString(),
-					...(t && {
-						...listedCopy(t),
-						latestAired: airedKey(t)
+					...(copy && {
+						name: copy.name,
+						subtitle: copy.years,
+						poster: copy.poster,
+						watchableOn: copy.watchableOn,
+						toRent: copy.toRent,
+						genres: copy.genres,
+						latestAired: airedKey(t!)
 					})
 				})
-				.where(and(eq(watchlist.kind, row.kind), eq(watchlist.tmdbId, row.tmdbId)));
-			return t ? news(row, t, ours, today) : [];
+				.where(and(eq(listItem.listId, row.listId), eq(listItem.itemId, row.itemId)));
+			return t ? news(row, t, ours, today).map((payload) => ({ ownerId, payload })) : [];
 		})
 	);
 	return results.flat();

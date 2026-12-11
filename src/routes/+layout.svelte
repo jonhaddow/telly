@@ -55,13 +55,13 @@
 	// The tab being opened lights up on the tap, not when its page has loaded.
 	const path = $derived((navigating.to?.url ?? page.url).pathname);
 	const tabs = $derived([
-		{ href: '/', label: 'Watchlist', icon: 'watchlist', active: path === '/' },
+		{ href: '/', label: 'Lists', icon: 'watchlist', active: path === '/' },
 		{ href: '/search', label: 'Search', icon: 'search', active: path === '/search' },
 		{
 			href: '/settings',
 			label: 'Settings',
 			icon: 'settings',
-			active: ['/settings', '/services', '/notifications'].includes(path)
+			active: ['/settings', '/services', '/notifications', '/import'].includes(path)
 		}
 	]);
 

@@ -17,11 +17,11 @@
 </script>
 
 <svelte:head>
-	<title>{data.season.name} · {data.show.name} · Telly</title>
+	<title>{data.season.name} · {data.show.name} · Sofa</title>
 </svelte:head>
 
 <main class="page">
-	<a class="back" href="/tv/{data.show.id}">{data.show.name}</a>
+	<a class="back" href="/tv/{data.show.id}?list={data.listId}">{data.show.name}</a>
 	<header>
 		<h1>{data.season.name}</h1>
 		<p class="muted">{count} of {data.episodes.length} watched</p>
@@ -37,6 +37,7 @@
 				() => !allWatched
 			)}
 		>
+			<input type="hidden" name="listId" value={data.listId} />
 			<input type="hidden" name="show" value={data.show.id} />
 			<input type="hidden" name="season" value={data.season.number} />
 			<input type="hidden" name="watched" value={allWatched ? '0' : '1'} />
@@ -64,6 +65,7 @@
 				</span>
 				{#if out || e.watched}
 					<EpisodeCheck
+						listId={data.listId}
 						show={data.show.id}
 						season={data.season.number}
 						episode={e.number}

@@ -1,58 +1,116 @@
 import { today } from '#lib/dates.ts';
 import { apis } from '#lib/server/apis.ts';
 import { episodeActions } from '#lib/server/episode-actions.ts';
-import { isSeen, nextOut, services, watchlistRows } from '#lib/server/watchlist.ts';
+import { bookStatusOf, isItemDone, listItems, nextOut, userLists } from '#lib/server/lists.ts';
+import { services } from '#lib/server/watchlist.ts';
 import { watchlistActions } from '#lib/server/watchlist-actions.ts';
-import { KINDS } from '#lib/titles.ts';
+import { MEDIA_KINDS } from '#lib/titles.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-/** The Films or TV tab last opened, so the watchlist opens on it. */
-const KIND_COOKIE = 'kind';
+/** The list last opened, so Home reopens on it. */
+const LIST_COOKIE = 'active_list';
 
 export const load: PageServerLoad = async ({ locals, url, cookies }) => {
-	const [all, ours] = await Promise.all([watchlistRows(locals.db), services(locals.db)]);
+	const userId = locals.user!.id;
+	const [lists, ours] = await Promise.all([userLists(locals.db, userId), services(locals.db)]);
 	const param = (name: string) => url.searchParams.get(name);
 	const seen = param('list') === 'seen';
-	const asked = KINDS.find((k) => k === param('kind'));
-	if (asked) cookies.set(KIND_COOKIE, asked, { path: '/', maxAge: 60 * 60 * 24 * 365 });
-	const mine = !seen && param('mine') === '1';
+
+	// Resolve which list is active: explicit ?listId, else ?kind (e.g. from /services),
+	// else last-opened cookie, else first visible list.
+	const askedId = Number(param('listId')) || null;
+	const askedKind = MEDIA_KINDS.find((k) => k === param('kind'));
+	const cookieId = Number(cookies.get(LIST_COOKIE)) || null;
+	const activeList =
+		(askedId ? lists.find((l) => l.id === askedId) : null) ??
+		(askedKind ? lists.find((l) => l.kind === askedKind) : null) ??
+		(cookieId ? lists.find((l) => l.id === cookieId) : null) ??
+		lists[0] ??
+		null;
+
+	if (activeList && (askedId || askedKind || !cookieId)) {
+		cookies.set(LIST_COOKIE, String(activeList.id), { path: '/', maxAge: 60 * 60 * 24 * 365 });
+	}
+
+	if (!activeList) {
+		return {
+			lists: [] as {
+				id: number;
+				name: string;
+				kind: (typeof MEDIA_KINDS)[number];
+				shared: boolean;
+			}[],
+			activeList: null,
+			seen,
+			upNext: [],
+			reading: [],
+			mine: false,
+			rent: false,
+			genre: null,
+			genres: [],
+			on: null,
+			total: 0,
+			hasServices: ours.length > 0,
+			items: []
+		};
+	}
+
+	const all = await listItems(locals.db, activeList.id);
+	const kind = activeList.kind;
+	const isVideo = kind === 'movie' || kind === 'tv';
+	const mine = isVideo && !seen && param('mine') === '1';
+	const rent = kind === 'movie' && !seen && param('rent') === '1';
 	const genre = seen ? null : param('genre');
-	// One service, from the counts on Your services: is it worth subscribing to?
-	const onId = Number(param('on')) || null;
-	// A service that isn't ours needs TMDB for its name. An unknown one isn't a filter.
+	const onId = isVideo ? Number(param('on')) || null : null;
 	const on = onId
 		? (ours.find((s) => s.id === onId) ??
 			(await (await apis()).tmdb.services()).find((s) => s.id === onId) ??
 			null)
 		: null;
+
 	const ourIds = new Set(ours.map((s) => s.id));
 	const day = today();
-	const rows = all.filter((r) => isSeen(r, day) === seen);
-	if (seen)
-		// Latest seen first.
+	const rows = all.filter((r) => isItemDone(r, kind, day) === seen);
+	if (seen) {
 		rows.sort((a, b) =>
 			(b.seenAt ?? b.watchedAt ?? '').localeCompare(a.seenAt ?? a.watchedAt ?? '')
 		);
-	// Shows with an episode out that's next to watch, latest watched first (none seen).
-	const upNext = rows
-		.filter((r) => r.nextEpisode && nextOut(r, day))
-		.sort((a, b) => (b.watchedAt ?? '').localeCompare(a.watchedAt ?? ''))
-		.map((r) => ({
-			id: r.tmdbId,
-			name: r.name,
-			poster: r.poster,
-			still: r.nextStill,
-			season: r.nextSeason!,
-			number: r.nextEpisode!,
-			episodeName: r.nextName ?? ''
-		}));
-	// The tab asked for, else the last one, else TV if there's an episode up next.
-	const kind =
-		asked ?? KINDS.find((k) => k === cookies.get(KIND_COOKIE)) ?? (upNext.length ? 'tv' : 'movie');
-	// To rent is for films; TV has Up next.
-	const rent = !seen && kind === 'movie' && param('rent') === '1';
-	const ofKind = rows.filter((r) => r.kind === kind);
-	const items = ofKind
+	}
+
+	const upNext =
+		kind === 'tv' && !seen
+			? rows
+					.filter((r) => r.nextEpisode && nextOut(r, day))
+					.sort((a, b) => (b.watchedAt ?? '').localeCompare(a.watchedAt ?? ''))
+					.map((r) => ({
+						id: r.itemId,
+						name: r.name,
+						poster: r.poster,
+						still: r.nextStill,
+						season: r.nextSeason!,
+						number: r.nextEpisode!,
+						episodeName: r.nextName ?? ''
+					}))
+			: [];
+
+	const reading =
+		kind === 'book' && !seen
+			? rows
+					.filter((r) => bookStatusOf(r) === 'reading')
+					.sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''))
+					.map((r) => ({
+						id: r.itemId,
+						name: r.name,
+						author: r.subtitle,
+						poster: r.poster
+					}))
+			: [];
+
+	// For books on Want to read, currently-reading books live in the pinned Reading card.
+	const gridSource =
+		kind === 'book' && !seen ? rows.filter((r) => bookStatusOf(r) === 'want') : rows;
+
+	const items = gridSource
 		.filter(
 			(r) =>
 				(!mine || r.watchableOn.some((id) => ourIds.has(id))) &&
@@ -61,22 +119,34 @@ export const load: PageServerLoad = async ({ locals, url, cookies }) => {
 				(!on || r.watchableOn.includes(on.id))
 		)
 		.map((r) => ({
-			kind: r.kind,
-			id: r.tmdbId,
+			kind,
+			id: r.itemId,
 			name: r.name,
-			years: r.years,
+			subtitle: r.subtitle,
 			poster: r.poster,
-			// Ours that show it, most popular first.
-			on: ours.filter((s) => r.watchableOn.includes(s.id))
+			on: isVideo ? ours.filter((s) => r.watchableOn.includes(s.id)) : []
 		}));
+
 	return {
+		lists: lists.map((l) => ({
+			id: l.id,
+			name: l.name,
+			kind: l.kind,
+			shared: l.ownerId === null
+		})),
+		activeList: {
+			id: activeList.id,
+			name: activeList.name,
+			kind: activeList.kind,
+			shared: activeList.ownerId === null
+		},
 		seen,
-		upNext: kind === 'tv' ? upNext : [],
-		kind,
+		upNext,
+		reading,
 		mine,
 		rent,
 		genre,
-		genres: seen ? [] : [...new Set(ofKind.flatMap((r) => r.genres))].sort(),
+		genres: seen ? [] : [...new Set(rows.flatMap((r) => r.genres))].sort(),
 		on,
 		total: rows.length,
 		hasServices: ours.length > 0,

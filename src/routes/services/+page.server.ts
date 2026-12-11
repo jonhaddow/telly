@@ -1,7 +1,8 @@
 import { redirect } from '@sveltejs/kit';
-import { apis } from '#lib/server/apis.ts';
 import { today } from '#lib/dates.ts';
-import { isSeen, services, setServices, watchlistRows } from '#lib/server/watchlist.ts';
+import { apis } from '#lib/server/apis.ts';
+import { isItemDone, visibleVideoItems } from '#lib/server/lists.ts';
+import { services, setServices } from '#lib/server/watchlist.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The 30 most popular: past that it's niche, and the list gets long. */
@@ -13,17 +14,16 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const [all, ours, rows] = await Promise.all([
 		(await apis()).tmdb.services(),
 		services(locals.db),
-		watchlistRows(locals.db)
+		visibleVideoItems(locals.db, locals.user!.id)
 	]);
 	const chosen = new Set(ours.map((s) => s.id));
-	// How much of the watchlist each service shows, to weigh up subscribing.
 	const day = today();
 	const counts = new Map<number, { films: number; shows: number }>();
-	for (const r of rows) {
-		if (isSeen(r, day)) continue;
-		for (const id of r.watchableOn) {
+	for (const { row, kind } of rows) {
+		if (isItemDone(row, kind, day)) continue;
+		for (const id of row.watchableOn) {
 			const c = counts.get(id) ?? { films: 0, shows: 0 };
-			if (r.kind === 'movie') c.films++;
+			if (kind === 'movie') c.films++;
 			else c.shows++;
 			counts.set(id, c);
 		}
@@ -31,12 +31,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const most = all
 		.flatMap((s) => {
 			const c = counts.get(s.id);
-			// Links to the tab with more of them.
 			return c ? [{ ...s, ...c, kind: c.shows > c.films ? 'tv' : 'movie' }] : [];
 		})
 		.sort((a, b) => b.films + b.shows - (a.films + a.shows))
 		.slice(0, MOST);
-	// Keep any chosen ones that have dropped out of the top.
 	return {
 		services: all.filter((s, i) => i < SHOWN || chosen.has(s.id)),
 		chosen: [...chosen],

@@ -4,11 +4,12 @@
 	import { episodeCode } from '#lib/titles.ts';
 
 	let {
+		listId,
 		show,
 		season,
 		episode,
 		watched
-	}: { show: number; season: number; episode: number; watched: boolean } = $props();
+	}: { listId: number; show: number; season: number; episode: number; watched: boolean } = $props();
 
 	const code = $derived(episodeCode({ season, number: episode }));
 	// Ticked or not on the tap, before the server answers.
@@ -26,6 +27,7 @@
 		() => !watched
 	)}
 >
+	<input type="hidden" name="listId" value={listId} />
 	<input type="hidden" name="show" value={show} />
 	<input type="hidden" name="season" value={season} />
 	<input type="hidden" name="episode" value={episode} />

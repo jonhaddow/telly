@@ -1,7 +1,7 @@
 {
-	"name": "Telly",
-	"short_name": "Telly",
-	"description": "What to watch next, and where",
+	"name": "Sofa",
+	"short_name": "Sofa",
+	"description": "What to watch and read next",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",
