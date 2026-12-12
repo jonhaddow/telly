@@ -4,6 +4,14 @@
 	import { MEDIA_LABELS } from '#lib/titles.ts';
 	import type { PageProps } from './$types';
 	let { data }: PageProps = $props();
+
+	let editingId = $state<number | null>(null);
+	let editingName = $state('');
+
+	function startRename(id: number, name: string) {
+		editingId = id;
+		editingName = name;
+	}
 </script>
 
 <svelte:head>
@@ -14,7 +22,9 @@
 	<h1>Settings</h1>
 
 	<ul class="list">
-		<li><a href="/import">Import Goodreads CSV <span class="go" aria-hidden="true">→</span></a></li>
+		<li>
+			<a href="/import">Import Goodreads CSV <span class="go" aria-hidden="true">→</span></a>
+		</li>
 		<li><a href="/services">Your services <span class="go" aria-hidden="true">→</span></a></li>
 		<li><a href="/notifications">Notifications <span class="go" aria-hidden="true">→</span></a></li>
 	</ul>
@@ -24,21 +34,57 @@
 		<ul class="list lists">
 			{#each data.lists as l (l.id)}
 				<li>
-					<a class="list-link" href="/?listId={l.id}">
-						<span>{l.name}</span>
-						<span class="muted">{MEDIA_LABELS[l.kind]} · {l.shared ? 'Shared' : 'Private'}</span>
-					</a>
-					{#if data.lists.length > 1}
+					{#if editingId === l.id}
 						<form
 							method="POST"
-							action="?/deleteList"
-							use:enhance={({ cancel }) => {
-								if (!confirm(`Delete “${l.name}” and all its items?`)) cancel();
+							action="?/renameList"
+							class="rename-form"
+							use:enhance={() => {
+								return async ({ result, update }) => {
+									await update();
+									if (result.type === 'success') editingId = null;
+								};
 							}}
 						>
 							<input type="hidden" name="listId" value={l.id} />
-							<button class="del" aria-label="Delete {l.name}">Delete</button>
+							<input
+								type="text"
+								name="name"
+								bind:value={editingName}
+								required
+								maxlength="60"
+								aria-label="List name"
+							/>
+							<button class="act save">Save</button>
+							<button type="button" class="act" onclick={() => (editingId = null)}>Cancel</button>
 						</form>
+					{:else}
+						<a class="list-link" href="/?listId={l.id}">
+							<span>{l.name}</span>
+							<span class="muted">{MEDIA_LABELS[l.kind]} · {l.shared ? 'Shared' : 'Private'}</span>
+						</a>
+						<div class="row-actions">
+							<button
+								type="button"
+								class="act"
+								aria-label="Rename {l.name}"
+								onclick={() => startRename(l.id, l.name)}
+							>
+								Rename
+							</button>
+							{#if data.lists.length > 1}
+								<form
+									method="POST"
+									action="?/deleteList"
+									use:enhance={({ cancel }) => {
+										if (!confirm(`Delete “${l.name}” and all its items?`)) cancel();
+									}}
+								>
+									<input type="hidden" name="listId" value={l.id} />
+									<button class="act del" aria-label="Delete {l.name}">Delete</button>
+								</form>
+							{/if}
+						</div>
 					{/if}
 				</li>
 			{/each}
@@ -75,13 +121,14 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 12px;
+		gap: 8px;
 		padding: 14px 16px;
 	}
 	.list a {
 		display: flex;
 		justify-content: space-between;
 		flex: 1;
+		min-width: 0;
 		text-decoration: none;
 		font-weight: 700;
 	}
@@ -99,14 +146,43 @@
 		font-size: 13px;
 		font-weight: 400;
 	}
-	.del {
+	.row-actions {
+		display: flex;
+		align-items: center;
+		padding-right: 6px;
+		flex: none;
+	}
+	.rename-form {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 1;
+	}
+	.rename-form input[type='text'] {
+		flex: 1;
+		min-width: 0;
+		min-height: 38px;
+		padding: 6px 10px;
+		border-radius: var(--radius);
+		border: 1.5px solid var(--field);
+		background: var(--bg);
+		color: var(--ink);
+		font-size: 15px;
+	}
+	.act {
 		border: 0;
 		background: transparent;
-		color: var(--over);
+		color: var(--muted);
 		font-size: 13px;
 		font-weight: 700;
-		padding: 8px 12px;
+		padding: 8px 10px;
 		cursor: pointer;
+	}
+	.act.save {
+		color: var(--accent);
+	}
+	.act.del {
+		color: var(--over);
 	}
 	.group {
 		display: flex;

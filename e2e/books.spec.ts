@@ -41,4 +41,11 @@ test('create a private book list, search Hardcover, read reviews, track reading 
 	// Now appears on Read.
 	await page.getByRole('link', { name: 'Read', exact: true }).click();
 	await expect(page.getByRole('link', { name: /The Glass Library/ })).toBeVisible();
+
+	// Rename the list from Settings.
+	await open(page, '/settings');
+	await page.getByRole('button', { name: 'Rename My Books' }).click();
+	await page.getByLabel('List name').fill('Reading List');
+	await page.getByRole('button', { name: 'Save' }).click();
+	await expect(page.getByRole('link', { name: /Reading List/ })).toBeVisible();
 });

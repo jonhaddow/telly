@@ -8,6 +8,7 @@ import {
 	createList,
 	getList,
 	listItems,
+	renameList,
 	setBookStatus,
 	userLists
 } from './lists.ts';
@@ -34,6 +35,9 @@ describe('lists', () => {
 		expect(aLists.map((l) => l.name)).toEqual(['Together · TV', 'Together · Films', 'A Books']);
 		expect(await getList(db, aBooks.id, 1)).not.toBeNull();
 		expect(await getList(db, aBooks.id, 2)).toBeNull();
+
+		expect((await renameList(db, aBooks.id, 1, 'Reading List'))?.name).toBe('Reading List');
+		expect(await renameList(db, aBooks.id, 2, 'Hacked')).toBeNull();
 	});
 
 	it('tracks Want to read, Reading and Read states for books', async () => {

@@ -63,6 +63,19 @@ export async function createList(
 	return created;
 }
 
+export async function renameList(db: DB, listId: number, userId: number, name: string) {
+	const trimmed = name.trim().slice(0, 60);
+	if (!trimmed) return null;
+	const list = await getList(db, listId, userId);
+	if (!list) return null;
+	const [updated] = await db
+		.update(mediaList)
+		.set({ name: trimmed })
+		.where(eq(mediaList.id, listId))
+		.returning();
+	return updated ?? null;
+}
+
 export async function deleteList(db: DB, listId: number, userId: number): Promise<boolean> {
 	const list = await getList(db, listId, userId);
 	if (!list) return false;
