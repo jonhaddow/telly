@@ -4,12 +4,14 @@
 	import { episodeCode, type Episode, type Season } from '#lib/titles.ts';
 
 	let {
+		listId,
 		show,
 		seasons,
 		watchedBySeason,
 		watchedAny,
 		next
 	}: {
+		listId: number;
 		show: number;
 		seasons: Season[];
 		watchedBySeason: Record<number, number>;
@@ -30,7 +32,7 @@
 				<span class="muted label">Up next · {episodeCode(next)}</span>
 				<strong>{next.name}</strong>
 			</span>
-			<EpisodeCheck {show} season={next.season} episode={next.number} watched={false} />
+			<EpisodeCheck {listId} {show} season={next.season} episode={next.number} watched={false} />
 		</div>
 	{:else if next}
 		<p class="note">
@@ -44,7 +46,7 @@
 		{#each seasons as s (s.number)}
 			{@const seen = watchedBySeason[s.number] ?? 0}
 			<li>
-				<a href="/tv/{show}/season/{s.number}">
+				<a href="/tv/{show}/season/{s.number}?list={listId}">
 					<span>{s.name}</span>
 					<span class="muted" class:done={seen >= s.episodes}>
 						{seen >= s.episodes

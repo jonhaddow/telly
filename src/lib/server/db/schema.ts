@@ -1,5 +1,5 @@
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { KINDS } from '../../titles.ts';
+import { KINDS, MEDIA_KINDS } from '../../titles.ts';
 
 // Days are UK dates as YYYY-MM-DD text; times are ISO timestamps.
 
@@ -107,7 +107,7 @@ export const watchlist = sqliteTable(
 
 export type WatchlistRow = typeof watchlist.$inferSelect;
 
-/** Episodes the household has watched (together, so once each). */
+/** Legacy shared episode table (kept for zero-downtime deploy; replaced by list_episode_watch). */
 export const episodeWatch = sqliteTable(
 	'episode_watch',
 	{
@@ -118,4 +118,91 @@ export const episodeWatch = sqliteTable(
 		watchedAt: text('watched_at').notNull()
 	},
 	(t) => [primaryKey({ columns: [t.showId, t.season, t.episode] })]
+);
+
+/**
+ * Custom lists: each list holds one media kind (movie, tv, or book) and is
+ * either shared with the whole household (ownerId = null) or private to one user.
+ */
+export const mediaList = sqliteTable(
+	'media_list',
+	{
+		id: integer('id').primaryKey({ autoIncrement: true }),
+		name: text('name').notNull(),
+		kind: text('kind', { enum: MEDIA_KINDS }).notNull(),
+		/** Null means shared with the household; otherwise private to this user. */
+		ownerId: integer('owner_id').references(() => user.id, { onDelete: 'cascade' }),
+		sortOrder: integer('sort_order').notNull().default(0),
+		createdAt: text('created_at').notNull()
+	},
+	(t) => [index('media_list_owner_idx').on(t.ownerId, t.sortOrder)]
+);
+
+export type MediaList = typeof mediaList.$inferSelect;
+
+/**
+ * Items in a list (films, shows, or books). Metadata is copied from TMDB or
+ * Hardcover so lists load without calling external APIs.
+ */
+export const listItem = sqliteTable(
+	'list_item',
+	{
+		listId: integer('list_id')
+			.notNull()
+			.references(() => mediaList.id, { onDelete: 'cascade' }),
+		/** TMDB id for movie/tv, Hardcover id for book. */
+		itemId: integer('item_id').notNull(),
+		name: text('name').notNull(),
+		/** Years for film/TV ("2022–"), author name for books. */
+		subtitle: text('subtitle'),
+		/** TMDB relative path ("/abc.jpg") or full HTTPS cover URL (Hardcover). */
+		poster: text('poster'),
+		/** Films/TV: ids of streaming services showing it at no extra cost. */
+		watchableOn: text('watchable_on', { mode: 'json' }).$type<number[]>().notNull().default([]),
+		/** Films: somewhere rents or sells it. */
+		toRent: integer('to_rent', { mode: 'boolean' }).notNull().default(false),
+		/** Genres / tags for filtering. */
+		genres: text('genres', { mode: 'json' }).$type<string[]>().notNull().default([]),
+		addedBy: integer('added_by').references(() => user.id, { onDelete: 'set null' }),
+		addedAt: text('added_at').notNull(),
+		/** Books: when moved to "Reading" (null if Want to read or Read). */
+		startedAt: text('started_at'),
+		// Shows: next episode after the latest watched in this list.
+		nextSeason: integer('next_season'),
+		nextEpisode: integer('next_episode'),
+		nextName: text('next_name'),
+		/** UK date, YYYY-MM-DD; null if not announced. */
+		nextAirDate: text('next_air_date'),
+		nextStill: text('next_still'),
+		/** Shows: when an episode was last ticked in this list. */
+		watchedAt: text('watched_at'),
+		/** Films: when marked Seen. Books: when marked Read. */
+		seenAt: text('seen_at'),
+		/** Films/TV: when the hourly check last looked at it on TMDB. */
+		checkedAt: text('checked_at'),
+		/** Shows: latest episode out when last checked ("3x4"). */
+		latestAired: text('latest_aired')
+	},
+	(t) => [
+		primaryKey({ columns: [t.listId, t.itemId] }),
+		index('list_item_added_idx').on(t.listId, t.addedAt)
+	]
+);
+
+export type ListItemRow = typeof listItem.$inferSelect;
+
+/** Episodes watched for a show, scoped to a specific TV list. */
+export const listEpisodeWatch = sqliteTable(
+	'list_episode_watch',
+	{
+		listId: integer('list_id')
+			.notNull()
+			.references(() => mediaList.id, { onDelete: 'cascade' }),
+		showId: integer('show_id').notNull(),
+		season: integer('season').notNull(),
+		episode: integer('episode').notNull(),
+		watchedBy: integer('watched_by').references(() => user.id, { onDelete: 'set null' }),
+		watchedAt: text('watched_at').notNull()
+	},
+	(t) => [primaryKey({ columns: [t.listId, t.showId, t.season, t.episode] })]
 );

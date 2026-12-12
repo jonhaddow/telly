@@ -3,23 +3,42 @@ import { today } from '#lib/dates.ts';
 import { apis } from '#lib/server/apis.ts';
 import { episodeActions } from '#lib/server/episode-actions.ts';
 import { updateProgress, watchedEpisodes } from '#lib/server/episodes.ts';
+import { getListItem, isItemDone, refreshListedTitle, userLists } from '#lib/server/lists.ts';
 import { ratingsFor } from '#lib/server/omdb.ts';
-import { isSeen, refreshListed, services } from '#lib/server/watchlist.ts';
+import { services } from '#lib/server/watchlist.ts';
 import { watchlistActions } from '#lib/server/watchlist-actions.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params, locals }) => {
+export const load: PageServerLoad = async ({ params, url, locals }) => {
 	const { tmdb, omdbKey, fetcher } = await apis();
 	const title = await tmdb.title(params.kind, params.id);
 	if (!title) error(404, 'Not found');
+
+	const userId = locals.user!.id;
 	const isShow = title.kind === 'tv';
-	const [row, ours, watched] = await Promise.all([
-		refreshListed(locals.db, title),
-		services(locals.db),
-		isShow ? watchedEpisodes(locals.db, title.id) : []
+	const [allLists, refreshed, ours] = await Promise.all([
+		userLists(locals.db, userId),
+		refreshListedTitle(locals.db, title),
+		services(locals.db)
 	]);
-	// A listed show being watched. Caught up, or waiting for an episode: check
-	// TMDB for a new season or date. Otherwise the kept next episode will do.
+
+	const matchingLists = allLists
+		.filter((l) => l.kind === title.kind)
+		.map((l) => ({ id: l.id, name: l.name, shared: l.ownerId === null }));
+	const askedId = Number(url.searchParams.get('list')) || null;
+	const activeList =
+		(askedId ? matchingLists.find((l) => l.id === askedId) : null) ??
+		matchingLists.find((l) => refreshed.some((r) => r.listId === l.id)) ??
+		matchingLists[0] ??
+		null;
+
+	const [row, watched] = activeList
+		? await Promise.all([
+				getListItem(locals.db, activeList.id, title.id),
+				isShow ? watchedEpisodes(locals.db, activeList.id, title.id) : []
+			])
+		: [null, []];
+
 	const kept =
 		row?.nextSeason && row.nextEpisode
 			? {
@@ -31,25 +50,28 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			: null;
 	const waiting = !kept || !kept.airDate || kept.airDate > today();
 	const next =
-		row && watched.length && waiting ? await updateProgress(locals.db, tmdb, title) : kept;
+		activeList && row && watched.length && waiting
+			? await updateProgress(locals.db, activeList.id, tmdb, title)
+			: kept;
+
 	return {
 		title,
+		matchingLists,
+		activeList,
 		listed: !!row,
-		// With the next episode just worked out, if it was.
 		seen:
 			!!row &&
-			isSeen(
+			isItemDone(
 				{ ...row, nextSeason: next?.season ?? null, nextAirDate: next?.airDate ?? null },
+				title.kind,
 				today()
 			),
 		ours: ours.map((s) => s.id),
-		// Watched episodes in each season.
 		watchedBySeason: Object.fromEntries(
 			title.seasons.map((s) => [s.number, watched.filter((w) => w.season === s.number).length])
 		),
 		watchedAny: watched.length > 0,
 		next,
-		// Streamed: the page shows straight away and the scores fill in.
 		ratings:
 			title.imdbId && omdbKey
 				? ratingsFor(locals.db, title.imdbId, omdbKey, fetcher).catch((e: unknown) => {

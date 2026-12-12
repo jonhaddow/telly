@@ -7,7 +7,7 @@
 </script>
 
 <svelte:head>
-	<title>Your services · Telly</title>
+	<title>Your services · Sofa</title>
 </svelte:head>
 
 <main class="page">

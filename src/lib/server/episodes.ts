@@ -1,21 +1,20 @@
-// Episode tracking, shared by the household: each episode is watched or not.
-// Each show's next episode is worked out here and copied to its watchlist row,
-// so Up next loads without calling TMDB.
+// Episode tracking, scoped to a specific TV list: a show in Together · TV and a
+// personal TV list tracks watched episodes independently.
 import { and, eq, sql } from 'drizzle-orm';
-import { episodeWatch, watchlist } from './db/schema.ts';
-import type { DB } from './db/index.ts';
-import type { Tmdb } from './tmdb.ts';
-import { addToWatchlist } from './watchlist.ts';
 import type { Season, Title } from '../titles.ts';
+import type { DB } from './db/index.ts';
+import { listEpisodeWatch, listItem } from './db/schema.ts';
+import { addTitleToList } from './lists.ts';
+import type { Tmdb } from './tmdb.ts';
 
 export type EpisodeRef = { season: number; episode: number };
 
-/** A show's watched episodes. */
-export function watchedEpisodes(db: DB, showId: number): Promise<EpisodeRef[]> {
+/** A show's watched episodes in one TV list. */
+export function watchedEpisodes(db: DB, listId: number, showId: number): Promise<EpisodeRef[]> {
 	return db
-		.select({ season: episodeWatch.season, episode: episodeWatch.episode })
-		.from(episodeWatch)
-		.where(eq(episodeWatch.showId, showId));
+		.select({ season: listEpisodeWatch.season, episode: listEpisodeWatch.episode })
+		.from(listEpisodeWatch)
+		.where(and(eq(listEpisodeWatch.listId, listId), eq(listEpisodeWatch.showId, showId)));
 }
 
 /**
@@ -39,18 +38,27 @@ export function nextAfter(seasons: Season[], watched: EpisodeRef[]): EpisodeRef 
  * Marks episodes watched in one statement, however many: they go in as one JSON
  * value (D1 takes at most 100 bound values, and 50 queries a request).
  */
-async function tick(db: DB, showId: number, episodes: EpisodeRef[], userId: number, at: string) {
+async function tick(
+	db: DB,
+	listId: number,
+	showId: number,
+	episodes: EpisodeRef[],
+	userId: number,
+	at: string
+) {
+	if (!episodes.length) return;
 	await db.run(sql`
-		INSERT INTO episode_watch (show_id, season, episode, watched_by, watched_at)
-		SELECT ${showId}, json_extract(value, '$.season'), json_extract(value, '$.episode'), ${userId}, ${at}
+		INSERT INTO list_episode_watch (list_id, show_id, season, episode, watched_by, watched_at)
+		SELECT ${listId}, ${showId}, json_extract(value, '$.season'), json_extract(value, '$.episode'), ${userId}, ${at}
 		FROM json_each(${JSON.stringify(episodes)})
 		WHERE true -- SQLite needs it before ON CONFLICT in an INSERT … SELECT
 		ON CONFLICT DO NOTHING`);
 }
 
-/** Marks episodes of one season watched, or not. */
+/** Marks episodes of one season watched (or not) in a specific TV list. */
 export async function setWatched(
 	db: DB,
+	listId: number,
 	showId: number,
 	season: number,
 	episodes: number[],
@@ -60,15 +68,16 @@ export async function setWatched(
 ) {
 	if (watched) {
 		const refs = episodes.map((episode) => ({ season, episode }));
-		await tick(db, showId, refs, userId, now.toISOString());
+		await tick(db, listId, showId, refs, userId, now.toISOString());
 	} else {
 		await db
-			.delete(episodeWatch)
+			.delete(listEpisodeWatch)
 			.where(
 				and(
-					eq(episodeWatch.showId, showId),
-					eq(episodeWatch.season, season),
-					sql`${episodeWatch.episode} IN (SELECT value FROM json_each(${JSON.stringify(episodes)}))`
+					eq(listEpisodeWatch.listId, listId),
+					eq(listEpisodeWatch.showId, showId),
+					eq(listEpisodeWatch.season, season),
+					sql`${listEpisodeWatch.episode} IN (SELECT value FROM json_each(${JSON.stringify(episodes)}))`
 				)
 			);
 	}
@@ -89,33 +98,39 @@ export function airedEpisodes(show: Title): EpisodeRef[] {
 }
 
 /** Marks the whole show watched (what's out of it), putting it on the list. */
-export async function watchAll(db: DB, tmdb: Tmdb, show: Title, userId: number, now = new Date()) {
-	await tick(db, show.id, airedEpisodes(show), userId, now.toISOString());
-	return updateProgress(db, tmdb, show, { tickedBy: userId, now });
+export async function watchAll(
+	db: DB,
+	listId: number,
+	tmdb: Tmdb,
+	show: Title,
+	userId: number,
+	now = new Date()
+) {
+	await tick(db, listId, show.id, airedEpisodes(show), userId, now.toISOString());
+	return updateProgress(db, listId, tmdb, show, { tickedBy: userId, now });
 }
 
 /**
- * Works out a show's next episode and copies it to its watchlist row.
- * `tickedBy`: someone just ticked an episode, so the show goes on the watchlist if it
- * isn't there (watching it means it's ours) and Up next puts it first.
- * Returns the next episode, if there is one.
+ * Works out a show's next episode in one list and copies it to its list_item row.
+ * `tickedBy`: someone just ticked an episode, so the show goes on the list if it
+ * isn't there and Up next puts it first.
  */
 export async function updateProgress(
 	db: DB,
+	listId: number,
 	tmdb: Tmdb,
 	show: Title,
 	{ tickedBy, now = new Date() }: { tickedBy?: number; now?: Date } = {}
 ) {
-	const watched = await watchedEpisodes(db, show.id);
+	const watched = await watchedEpisodes(db, listId, show.id);
 	const next = nextAfter(show.seasons, watched);
 	const episode = next
 		? ((await tmdb.season(show.id, next.season))?.find((e) => e.number === next.episode) ?? null)
 		: null;
-	if (tickedBy !== undefined) await addToWatchlist(db, show, tickedBy, now);
-	// Just ticked: latest first in Up next. Unticked them all: not being watched (nor seen).
+	if (tickedBy !== undefined) await addTitleToList(db, listId, show, tickedBy, now);
 	const watchedAt = tickedBy !== undefined ? now.toISOString() : watched.length ? undefined : null;
 	await db
-		.update(watchlist)
+		.update(listItem)
 		.set({
 			nextSeason: episode?.season ?? null,
 			nextEpisode: episode?.number ?? null,
@@ -124,6 +139,6 @@ export async function updateProgress(
 			nextStill: episode?.still ?? null,
 			...(watchedAt !== undefined && { watchedAt })
 		})
-		.where(and(eq(watchlist.kind, 'tv'), eq(watchlist.tmdbId, show.id)));
+		.where(and(eq(listItem.listId, listId), eq(listItem.itemId, show.id)));
 	return episode;
 }

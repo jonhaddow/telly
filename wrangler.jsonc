@@ -6,9 +6,12 @@
 	"assets": {
 		"binding": "ASSETS"
 	},
-	// Only served on telly.app.haddow.me (sign-in sends people back there).
+	// Served on sofa.app.haddow.me (telly.app.haddow.me redirects in hooks.server.ts).
 	"workers_dev": false,
-	"routes": [{ "pattern": "telly.app.haddow.me", "custom_domain": true }],
+	"routes": [
+		{ "pattern": "sofa.app.haddow.me", "custom_domain": true },
+		{ "pattern": "telly.app.haddow.me", "custom_domain": true }
+	],
 	// Keeps request logs and console output (Workers Logs, free tier) for debugging.
 	"observability": {
 		"enabled": true
@@ -19,7 +22,7 @@
 		"crons": ["7 7-21 * * *"]
 	},
 	"vars": {
-		"APP_ORIGIN": "https://telly.app.haddow.me",
+		"APP_ORIGIN": "https://sofa.app.haddow.me",
 		// Public OAuth client ID; the secret is a Worker secret (GOOGLE_CLIENT_SECRET).
 		"GOOGLE_CLIENT_ID": "856408914710-dgcs4pkdkahr6jchr0pefodiobhjrmv4.apps.googleusercontent.com",
 		// Web push public key (the private key is the VAPID_PRIVATE_KEY secret).

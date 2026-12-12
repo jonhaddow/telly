@@ -9,6 +9,7 @@
 
 	let { data }: PageProps = $props();
 	const t = $derived(data.title);
+	const list = $derived(data.activeList);
 
 	const facts = $derived(
 		[
@@ -40,7 +41,7 @@
 </script>
 
 <svelte:head>
-	<title>{t.name} · Telly</title>
+	<title>{t.name} · Sofa</title>
 </svelte:head>
 
 {#if t.backdrop}
@@ -50,8 +51,25 @@
 {/if}
 
 <main class="page" class:over-backdrop={!!t.backdrop}>
-	<!-- To the list it's on (the watchlist if neither), on its tab. -->
-	<a class="back" href="/?{data.seen ? 'list=seen&' : ''}kind={t.kind}">Back</a>
+	<!-- To the list it's on. -->
+	<a class="back" href={list ? `/?listId=${list.id}${data.seen ? '&list=seen' : ''}` : '/'}>
+		{list ? list.name : 'Back'}
+	</a>
+
+	{#if data.matchingLists.length > 1 && list}
+		<div class="chips" aria-label="Choose list">
+			{#each data.matchingLists as l (l.id)}
+				<a
+					class="chip"
+					class:on={l.id === list.id}
+					href="/{t.kind}/{t.id}?list={l.id}"
+					data-sveltekit-replacestate
+				>
+					{l.name}
+				</a>
+			{/each}
+		</div>
+	{/if}
 
 	<header>
 		<div class="poster"><Poster path={t.poster} name={t.name} width="w342" /></div>
@@ -67,37 +85,45 @@
 		</div>
 	</header>
 
-	<div class="actions" aria-busy={pending !== undefined}>
-		<form
-			method="POST"
-			action={main.action}
-			use:enhance={stayShowing(
-				() => pending,
-				show,
-				() => main.next
-			)}
-		>
-			<input type="hidden" name="kind" value={t.kind} />
-			<input type="hidden" name="id" value={t.id} />
-			<button class="listed" class:on={now.listed || now.seen}>{label}</button>
-		</form>
-		{#if !now.seen && (t.kind === 'movie' || t.latest)}
+	{#if list}
+		<div class="actions" aria-busy={pending !== undefined}>
 			<form
 				method="POST"
-				action="?/seen"
+				action={main.action}
 				use:enhance={stayShowing(
 					() => pending,
 					show,
-					() => ({ seen: true, listed: true })
+					() => main.next
 				)}
 			>
+				<input type="hidden" name="listId" value={list.id} />
 				<input type="hidden" name="kind" value={t.kind} />
 				<input type="hidden" name="id" value={t.id} />
-				<input type="hidden" name="seen" value="1" />
-				<button class="listed on">Seen it</button>
+				<button class="listed" class:on={now.listed || now.seen}>{label}</button>
 			</form>
-		{/if}
-	</div>
+			{#if !now.seen && (t.kind === 'movie' || t.latest)}
+				<form
+					method="POST"
+					action="?/seen"
+					use:enhance={stayShowing(
+						() => pending,
+						show,
+						() => ({ seen: true, listed: true })
+					)}
+				>
+					<input type="hidden" name="listId" value={list.id} />
+					<input type="hidden" name="kind" value={t.kind} />
+					<input type="hidden" name="id" value={t.id} />
+					<input type="hidden" name="seen" value="1" />
+					<button class="listed on">Seen it</button>
+				</form>
+			{/if}
+		</div>
+	{:else}
+		<p class="note">
+			<a href="/">Create a {t.kind === 'movie' ? 'Films' : 'TV'} list</a> to save this.
+		</p>
+	{/if}
 
 	{#if t.imdbId}
 		<section class="ratings" aria-label="Ratings">
@@ -127,8 +153,9 @@
 		</section>
 	{/if}
 
-	{#if t.seasons.length}
+	{#if t.seasons.length && list}
 		<ShowEpisodes
+			listId={list.id}
 			show={t.id}
 			seasons={t.seasons}
 			watchedBySeason={data.watchedBySeason}

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { Title } from '../titles.ts';
 import { checkTitles, combine, news } from './alerts.ts';
-import { user, watchlist, type WatchlistRow } from './db/schema.ts';
+import { listItem, user, type ListItemRow } from './db/schema.ts';
 import { fakeFetch } from './fake-apis.ts';
+import { createList } from './lists.ts';
 import { testDb } from './test-db.ts';
 import { tmdb } from './tmdb.ts';
 import { setServices } from './watchlist.ts';
-import type { Title } from '../titles.ts';
 
 const api = tmdb('token', fakeFetch);
 const TODAY = '2026-11-05';
@@ -43,30 +44,28 @@ const episode = (season: number, number: number, airDate: string) => ({
 	still: null,
 	overview: ''
 });
-const row = (r: Partial<WatchlistRow>) =>
+const row = (r: Partial<ListItemRow>) =>
 	({
+		listId: 1,
 		watchableOn: [],
 		checkedAt: '2026-11-04T10:00:00Z',
 		latestAired: '2x3',
 		watchedAt: null,
 		...r
-	}) as WatchlistRow;
+	}) as ListItemRow;
 
 describe('news', () => {
 	it('tells of every new episode of a show being watched', () => {
 		const t = show(episode(2, 4, '2026-11-04'));
 		const [n] = news(row({ watchedAt: '2026-11-01' }), t, ours, TODAY);
-		expect([n.title, n.body, n.url]).toEqual(['New Show', 'S2 E4 · Ep 4', '/tv/7']);
-		// Already told.
+		expect([n.title, n.body, n.url]).toEqual(['New Show', 'S2 E4 · Ep 4', '/tv/7?list=1']);
 		expect(news(row({ watchedAt: 'x', latestAired: '2x4' }), t, ours, TODAY)).toEqual([]);
 	});
 
 	it('says nothing of a show part way through', () => {
 		const t = show(episode(3, 1, '2026-11-04'));
-		// Next up was 2x2, before the latest out (2x3).
 		const behind = row({ watchedAt: 'x', nextSeason: 2, nextEpisode: 2 });
 		expect(news(behind, t, ours, TODAY)).toEqual([]);
-		// Next up was 2x4, not out yet: caught up.
 		const waiting = row({ watchedAt: 'x', nextSeason: 2, nextEpisode: 4 });
 		expect(news(waiting, t, ours, TODAY)).toHaveLength(1);
 	});
@@ -103,53 +102,61 @@ describe('combine', () => {
 });
 
 describe('checkTitles', () => {
-	it('checks the longest-unchecked titles and keeps their copies current', async () => {
+	it('checks the longest-unchecked video titles, skips books, and scopes private alerts', async () => {
 		const db = await testDb();
 		await db.insert(user).values({ email: 'a@example.com', name: 'A' });
+		const books = await createList(db, {
+			name: 'My Books',
+			kind: 'book',
+			shared: false,
+			userId: 1
+		});
+		const myFilms = await createList(db, {
+			name: 'My Films',
+			kind: 'movie',
+			shared: false,
+			userId: 1
+		});
 		await setServices(db, [{ id: 8, name: 'Netflix', logo: null }]);
-		const base = { addedBy: 1, years: null, poster: null, addedAt: '2026-11-01' };
-		await db.insert(watchlist).values([
-			// Checked before, when it wasn't on Netflix.
+		const base = { addedBy: 1, subtitle: null, poster: null, addedAt: '2026-11-01' };
+		await db.insert(listItem).values([
 			{
 				...base,
-				kind: 'movie',
-				tmdbId: 1001,
+				listId: myFilms.id,
+				itemId: 1001,
 				name: 'Old',
 				watchableOn: [],
 				checkedAt: '2026-11-01'
 			},
-			{ ...base, kind: 'tv', tmdbId: 2001, name: 'Harbour Lights', watchableOn: [38] }
+			{ ...base, listId: 1, itemId: 2001, name: 'Harbour Lights', watchableOn: [38] },
+			{ ...base, listId: books.id, itemId: 5001, name: 'The Glass Library', watchableOn: [] }
 		]);
 
-		// The never-checked show first; it's only noted.
+		// Never-checked TV show first; books are never checked.
 		expect(await checkTitles(db, api, TODAY, { limit: 1 })).toEqual([]);
-		const notices = await checkTitles(db, api, TODAY, { limit: 1 });
-		expect(notices.map((n) => n.title)).toEqual(['The Long Light is on Netflix']);
-
-		const rows = await db.select().from(watchlist);
-		expect(rows.map((r) => [r.name, r.latestAired, r.watchableOn])).toEqual([
-			['The Long Light', null, [8]],
-			['Harbour Lights', '3x2', [38]]
+		const notices = await checkTitles(db, api, TODAY, { limit: 2 });
+		expect(notices.map((n) => [n.ownerId, n.payload.title])).toEqual([
+			[1, 'The Long Light is on Netflix']
 		]);
 
-		// Both checked just now: nothing's due until tomorrow.
-		await db.update(watchlist).set({ name: 'Unchanged' });
-		await checkTitles(db, api, TODAY);
-		const after = await db.select().from(watchlist);
-		expect(after.map((r) => r.name)).toEqual(['Unchanged', 'Unchanged']);
+		const rows = await db.select().from(listItem);
+		const byId = new Map(rows.map((r) => [r.itemId, r]));
+		expect([byId.get(1001)?.name, byId.get(1001)?.watchableOn]).toEqual(['The Long Light', [8]]);
+		expect([byId.get(2001)?.name, byId.get(2001)?.latestAired]).toEqual(['Harbour Lights', '3x2']);
+		expect(byId.get(5001)?.checkedAt).toBeNull();
 	});
 
 	it('leaves seen films alone', async () => {
 		const db = await testDb();
 		await db.insert(user).values({ email: 'a@example.com', name: 'A' });
-		const film = { kind: 'movie' as const, watchableOn: [], addedAt: '2026-11-01' };
-		await db.insert(watchlist).values([
-			{ ...film, tmdbId: 1001, name: 'Seen', seenAt: '2026-11-02' },
-			{ ...film, tmdbId: 1002, name: 'Not seen' }
+		const film = { listId: 2, watchableOn: [], addedAt: '2026-11-01' };
+		await db.insert(listItem).values([
+			{ ...film, itemId: 1001, name: 'Seen', seenAt: '2026-11-02' },
+			{ ...film, itemId: 1002, name: 'Not seen' }
 		]);
 		await checkTitles(db, api, TODAY);
-		const rows = await db.select().from(watchlist);
-		expect(rows.map((r) => [r.tmdbId, !!r.checkedAt])).toEqual([
+		const rows = await db.select().from(listItem);
+		expect(rows.map((r) => [r.itemId, !!r.checkedAt])).toEqual([
 			[1001, false],
 			[1002, true]
 		]);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { user, watchlist } from './db/schema.ts';
-import { fakeFetch } from './fake-apis.ts';
+import { listItem, user } from './db/schema.ts';
 import {
 	airedEpisodes,
 	nextAfter,
@@ -9,6 +8,8 @@ import {
 	watchAll,
 	watchedEpisodes
 } from './episodes.ts';
+import { fakeFetch } from './fake-apis.ts';
+import { createList } from './lists.ts';
 import { testDb } from './test-db.ts';
 import { tmdb } from './tmdb.ts';
 
@@ -20,7 +21,6 @@ describe('nextAfter', () => {
 		expect(nextAfter(seasons, [])).toBeNull();
 		expect(nextAfter(seasons, [ep(1, 1)])).toEqual(ep(1, 2));
 		expect(nextAfter(seasons, [ep(1, 3), ep(1, 1)])).toEqual(ep(2, 1));
-		// Started midway: earlier gaps don't matter.
 		expect(nextAfter(seasons, [ep(3, 1)])).toEqual(ep(3, 2));
 		expect(nextAfter(seasons, [ep(3, 3)])).toBeNull();
 	});
@@ -31,34 +31,36 @@ describe('tracking', () => {
 		const db = await testDb();
 		await db.insert(user).values({ email: 'a@example.com', name: 'A' });
 		const all = Array.from({ length: 120 }, (_, i) => i + 1);
-		await setWatched(db, 1, 1, all, true, 1);
-		expect(await watchedEpisodes(db, 1)).toHaveLength(120);
-		await setWatched(db, 1, 1, all.slice(1), false, 1);
-		expect(await watchedEpisodes(db, 1)).toEqual([ep(1, 1)]);
+		await setWatched(db, 1, 2001, 1, all, true, 1);
+		expect(await watchedEpisodes(db, 1, 2001)).toHaveLength(120);
+		await setWatched(db, 1, 2001, 1, all.slice(1), false, 1);
+		expect(await watchedEpisodes(db, 1, 2001)).toEqual([ep(1, 1)]);
 	});
 
 	const api = tmdb('token', fakeFetch);
 
-	it('ticks and unticks, adds the show to the watchlist and finds the next episode', async () => {
+	it('ticks and unticks per list, keeping personal and shared TV progress separate', async () => {
 		const db = await testDb();
 		await db.insert(user).values({ email: 'a@example.com', name: 'A' });
+		const mine = await createList(db, { name: 'My TV', kind: 'tv', shared: false, userId: 1 });
 		const show = (await api.title('tv', 2001))!;
 
-		await setWatched(db, 2001, 1, [1, 2, 3], true, 1);
-		const next = await updateProgress(db, api, show, { tickedBy: 1 });
+		await setWatched(db, 1, 2001, 1, [1, 2, 3], true, 1);
+		const next = await updateProgress(db, 1, api, show, { tickedBy: 1 });
 		expect([next?.season, next?.number, next?.name]).toEqual([2, 1, 'Harbour Lights 2.1']);
-		const [row] = await db.select().from(watchlist);
+		expect(await watchedEpisodes(db, mine.id, 2001)).toEqual([]);
+
+		const [row] = await db.select().from(listItem);
 		expect([row.name, row.nextSeason, row.nextEpisode]).toEqual(['Harbour Lights', 2, 1]);
 		expect(row.watchedAt).not.toBeNull();
 
-		await setWatched(db, 2001, 1, [2, 3], false, 1);
-		expect(await watchedEpisodes(db, 2001)).toEqual([ep(1, 1)]);
-		expect((await updateProgress(db, api, show))?.number).toBe(2);
+		await setWatched(db, 1, 2001, 1, [2, 3], false, 1);
+		expect(await watchedEpisodes(db, 1, 2001)).toEqual([ep(1, 1)]);
+		expect((await updateProgress(db, 1, api, show))?.number).toBe(2);
 
-		// All unticked: no longer being watched.
-		await setWatched(db, 2001, 1, [1], false, 1);
-		await updateProgress(db, api, show);
-		expect((await db.select().from(watchlist))[0].watchedAt).toBeNull();
+		await setWatched(db, 1, 2001, 1, [1], false, 1);
+		await updateProgress(db, 1, api, show);
+		expect((await db.select().from(listItem))[0].watchedAt).toBeNull();
 	});
 
 	it('marks a whole show watched: what’s out, and onto the list', async () => {
@@ -67,9 +69,8 @@ describe('tracking', () => {
 		const show = (await api.title('tv', 2001))!;
 		const aired = airedEpisodes(show);
 		expect(aired.at(-1)).toEqual(ep(show.latest!.season, show.latest!.number));
-		// Next is the episode still to come.
-		expect((await watchAll(db, api, show, 1))?.number).toBe(show.latest!.number + 1);
-		expect(await watchedEpisodes(db, 2001)).toHaveLength(aired.length);
-		expect((await db.select().from(watchlist))[0].watchedAt).not.toBeNull();
+		expect((await watchAll(db, 1, api, show, 1))?.number).toBe(show.latest!.number + 1);
+		expect(await watchedEpisodes(db, 1, 2001)).toHaveLength(aired.length);
+		expect((await db.select().from(listItem))[0].watchedAt).not.toBeNull();
 	});
 });

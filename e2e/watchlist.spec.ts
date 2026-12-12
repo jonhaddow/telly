@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { open } from './helpers.ts';
 
-test('pick services, add from search and a title page, filter, remove', async ({ page }) => {
+test('pick services, add from search and a title page, switch lists, filter, remove', async ({
+	page
+}) => {
 	await open(page, '/');
 	await expect(page.getByText('Nothing here yet.')).toBeVisible();
 
@@ -11,11 +13,11 @@ test('pick services, add from search and a title page, filter, remove', async ({
 	await page.getByRole('button', { name: 'Save' }).click();
 	await expect(page).toHaveURL(/\/settings$/);
 
-	// From search.
-	await open(page, '/search?q=harbour');
-	await page.getByRole('button', { name: 'Add Harbour Lights to the watchlist' }).click();
+	// From search (TV tab).
+	await open(page, '/search?kind=tv&q=harbour');
+	await page.getByRole('button', { name: 'Add Harbour Lights to Together · TV' }).click();
 	await expect(
-		page.getByRole('button', { name: 'Remove Harbour Lights from the watchlist' })
+		page.getByRole('button', { name: 'Remove Harbour Lights from Together · TV' })
 	).toBeVisible();
 
 	// From a title page, which shows where to watch with ours first.
@@ -25,27 +27,28 @@ test('pick services, add from search and a title page, filter, remove', async ({
 	await page.getByRole('button', { name: '+ Watchlist' }).click();
 	await expect(page.getByRole('button', { name: '✓ Watchlist' })).toBeVisible();
 
-	// Films first with no episode up next; then the tab last opened.
-	await open(page, '/');
+	// Switch between Together · TV and Together · Films via the top list switcher.
+	await open(page, '/?listId=1');
 	const grid = page.getByRole('list').last();
-	await expect(grid.getByRole('link')).toHaveText([/The Long Light/]);
-	await page.getByRole('link', { name: 'TV' }).click();
 	await expect(grid.getByRole('link')).toHaveText([/Harbour Lights/]);
-	await open(page, '/');
-	await expect(page.getByRole('link', { name: 'TV' })).toHaveAttribute('aria-current', 'page');
 	await expect(page.getByRole('link', { name: 'To rent' })).toHaveCount(0);
-	await page.getByRole('link', { name: 'Films' }).click();
+
+	await page.getByRole('button', { name: /Together · TV/ }).click();
+	await page
+		.getByRole('dialog', { name: 'Switch list' })
+		.getByRole('link', { name: /Together · Films/ })
+		.click();
 	await expect(grid.getByRole('link')).toHaveText([/The Long Light/]);
 	await page.getByRole('link', { name: 'On our services' }).click();
 	await expect(grid.getByRole('link', { name: /The Long Light.*on Netflix/ })).toBeVisible();
 	await page.getByRole('link', { name: 'To rent' }).click();
 	await expect(grid.getByRole('link')).toHaveText([/The Long Light/]);
 
-	// By genre, and by a service that isn't ours, from Your services' counts (on its tab).
-	await open(page, '/?kind=tv');
+	// By genre, and by a service that isn't ours, from Your services' counts.
+	await open(page, '/?listId=1');
 	await page.getByLabel('Genre').selectOption('Crime');
 	await expect(grid.getByRole('link')).toHaveText([/Harbour Lights/]);
-	await open(page, '/?kind=movie');
+
 	await open(page, '/services');
 	const most = page.getByRole('region', { name: 'Most of your watchlist' });
 	await expect(most.getByRole('link')).toHaveText([/Netflix.*1 film/, /BBC iPlayer.*1 show/]);
@@ -54,7 +57,7 @@ test('pick services, add from search and a title page, filter, remove', async ({
 	await expect(grid.getByRole('link')).toHaveText([/Harbour Lights/]);
 
 	// Remove it again.
-	await open(page, '/?kind=movie');
+	await open(page, '/?listId=2');
 	await grid.getByRole('link', { name: /The Long Light/ }).click();
 	await page.getByRole('button', { name: '✓ Watchlist' }).click();
 	await expect(page.getByRole('button', { name: '+ Watchlist' })).toBeVisible();
@@ -65,13 +68,13 @@ test('mark a film seen, find it on Seen, and put it back', async ({ page }) => {
 	await page.getByRole('button', { name: 'Seen it' }).click();
 	await expect(page.getByRole('button', { name: '✓ Seen' })).toBeVisible();
 
-	await open(page, '/');
+	await open(page, '/?listId=2');
 	await expect(page.getByRole('link', { name: 'The Long Light' })).toHaveCount(0);
 	await page.getByRole('link', { name: 'Seen' }).click();
 	await expect(page.getByRole('heading', { name: 'Seen' })).toBeVisible();
 	await page.getByRole('link', { name: /The Long Light/ }).click();
 
-	// Seen by mistake: back to the watchlist. (A tap before the reload is in does nothing.)
+	// Seen by mistake: back to the watchlist.
 	await page.getByRole('button', { name: '✓ Seen' }).click();
 	await expect(page.getByRole('button', { name: '✓ Watchlist' })).toBeVisible();
 	await expect(page.locator('.actions')).toHaveAttribute('aria-busy', 'false');

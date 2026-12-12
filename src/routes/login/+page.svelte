@@ -5,13 +5,13 @@
 </script>
 
 <svelte:head>
-	<title>Sign in · Telly</title>
+	<title>Sign in · Sofa</title>
 </svelte:head>
 
 <main class="login">
 	<p class="on-air" aria-hidden="true">On tonight</p>
-	<h1>Telly</h1>
-	<p class="tagline">What to watch next, and where.</p>
+	<h1>Sofa</h1>
+	<p class="tagline">What to watch and read next.</p>
 
 	{#if data.error}<p class="error" role="alert">{data.error}</p>{/if}
 
