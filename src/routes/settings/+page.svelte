@@ -7,6 +7,14 @@
 
 	let editingId = $state<number | null>(null);
 	let editingName = $state('');
+	let renameInput = $state<HTMLInputElement>();
+
+	$effect(() => {
+		if (editingId !== null && renameInput) {
+			renameInput.focus();
+			renameInput.select();
+		}
+	});
 
 	function startRename(id: number, name: string) {
 		editingId = id;
@@ -39,9 +47,13 @@
 							method="POST"
 							action="?/renameList"
 							class="rename-form"
-							use:enhance={() => {
+							use:enhance={({ cancel }) => {
+								if (!editingName.trim()) {
+									cancel();
+									return;
+								}
 								return async ({ result, update }) => {
-									await update();
+									await update({ reset: false });
 									if (result.type === 'success') editingId = null;
 								};
 							}}
@@ -50,12 +62,16 @@
 							<input
 								type="text"
 								name="name"
+								bind:this={renameInput}
 								bind:value={editingName}
+								onkeydown={(e) => {
+									if (e.key === 'Escape') editingId = null;
+								}}
 								required
 								maxlength="60"
 								aria-label="List name"
 							/>
-							<button class="act save">Save</button>
+							<button class="act save" disabled={!editingName.trim()}>Save</button>
 							<button type="button" class="act" onclick={() => (editingId = null)}>Cancel</button>
 						</form>
 					{:else}
@@ -167,7 +183,11 @@
 		border: 1.5px solid var(--field);
 		background: var(--bg);
 		color: var(--ink);
-		font-size: 15px;
+		font-size: 16px;
+	}
+	.act:disabled {
+		opacity: 0.4;
+		cursor: default;
 	}
 	.act {
 		border: 0;
